@@ -1,0 +1,8 @@
+# Logica de Python
+__pycache__/
+*.pyc
+.env
+venv/
+
+# Evitar subir logs sensibles si se desea
+# data/envios.xlsx
