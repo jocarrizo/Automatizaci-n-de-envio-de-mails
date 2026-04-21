@@ -3,7 +3,10 @@ __pycache__/
 *.pyc
 .env
 venv/
-templates/generico.html
 
-# Evitar subir logs sensibles si se desea
-data/envios.xlsx
+# Datos de Excel
+data/*.xlsx
+*.xlsx
+
+# Templates
+templates/generico.html
