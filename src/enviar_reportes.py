@@ -1,69 +1,23 @@
 """
 enviar_reportes.py
 ==================
-Script principal del "Flujo A" para el envío masivo de correos electrónicos
-desde Microsoft Outlook.
-
 El esquema actual pide los parámetros críticos (Asunto, HTML, Cuenta y Códigos a procesar)
 vía consola. Los remitentes se levantan del archivo Excel configurado.
 """
 
-import os
 import sys
+import os
 from pathlib import Path
-from datetime import datetime
 
-# ---------------------------------------------------------------------------
-# CONFIGURACIÓN
-# ---------------------------------------------------------------------------
+# Añadir el directorio raíz al path para que Python encuentre el módulo 'src'
+# independientemente de si se ejecuta desde VS Code o consola.
+root_dir = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(root_dir))
 
-ROOT_DIR = Path(__file__).resolve().parent.parent
-
-EXCEL_PATH      = ROOT_DIR / "data" / "envios.xlsx"
-HOJA_ENVIOS     = "envios"
-HOJA_LOG        = "log_envios"
-FILA_DATOS      = 2
-MODO_SILENCIOSO = False
-
-# ---------------------------------------------------------------------------
-# CONSTANTES OUTLOOK
-# ---------------------------------------------------------------------------
-OL_MAIL_ITEM   = 0
-OL_FORMAT_HTML = 2
-
-# ---------------------------------------------------------------------------
-# HELPERS
-# ---------------------------------------------------------------------------
-
-def obtener_cuenta_outlook(outlook_app, direccion: str):
-    for account in outlook_app.Session.Accounts:
-        if account.SmtpAddress.lower() == direccion.strip().lower():
-            return account
-    return None
-
-def leer_html(ruta_relativa: str) -> str:
-    ruta = Path(ruta_relativa)
-    if not ruta.is_absolute():
-        ruta = ROOT_DIR / ruta
-    if not ruta.exists():
-        raise FileNotFoundError(f"Archivo HTML no encontrado: {ruta}")
-    return ruta.read_text(encoding="utf-8")
-
-def registrar_log(ws_log, codigo: str, to: str, asunto: str, estado: str, detalle: str = ""):
-    fecha_hora = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    ws_log.append([fecha_hora, codigo, to, asunto, estado, detalle])
-
-def validar_fila(codigo_cliente, to) -> list[str]:
-    faltantes = []
-    if not codigo_cliente:
-        faltantes.append("codigo_cliente")
-    if not to:
-        faltantes.append("to")
-    return faltantes
-
-# ---------------------------------------------------------------------------
-# FUNCIÓN PRINCIPAL
-# ---------------------------------------------------------------------------
+from src.config import EXCEL_PATH, HOJA_ENVIOS, HOJA_LOG, FILA_DATOS, MODO_SILENCIOSO
+from src.utils.html_handler import leer_html
+from src.utils.email_handler import obtener_cuenta_outlook, preparar_y_enviar_correo
+from src.utils.excel_handler import abrir_y_validar_excel, obtener_encabezados, validar_fila, registrar_log
 
 def main():
     try:
@@ -83,7 +37,7 @@ def main():
         sys.exit(1)
 
     print(f"\n{'='*60}")
-    print(f"  Flujo A — Envío Masivo de Correos")
+    print(f"  Envio automatico de reportes")
     print(f"{'='*60}\n")
 
     # — 1. Inputs dinámicos por consola ——————————————————————————————————————
@@ -107,7 +61,7 @@ def main():
     print(f"{'='*60}")
     
     confirmacion = input("¿Proceder con la configuración mostrada? (S/N): ").strip().upper()
-    if confirmacion != 'S' and confirmacion != 'SI' and confirmacion != 'Y' and confirmacion != 'YES':
+    if confirmacion not in ['S', 'SI', 'Y', 'YES']:
         print("\nOperación cancelada por el usuario.")
         sys.exit(0)
 
@@ -131,29 +85,17 @@ def main():
 
     cuenta_outlook = obtener_cuenta_outlook(outlook, cuenta_origen_glob)
     if cuenta_outlook is None:
-        print(f"\n[ERROR] Cuenta no encontrada en Outlook: '{cuenta_origen_glob}'")
-        sys.exit(1)
+        print(f"\n[AVISO] La cuenta '{cuenta_origen_glob}' no se encontró en la lista de cuentas principales de Outlook.")
+        print(f"        Se intentará enviar como Buzón Compartido (SentOnBehalfOfName).")
 
     # — 3. Abrir planilla Excel ———————————————————————————————————————————————
-    wb = openpyxl.load_workbook(EXCEL_PATH)
-
-    if HOJA_ENVIOS not in wb.sheetnames:
-        print(f"[ERROR] No se encontró la hoja '{HOJA_ENVIOS}' en el Excel.")
+    try:
+        wb, ws_envios, ws_log = abrir_y_validar_excel(EXCEL_PATH, HOJA_ENVIOS, HOJA_LOG)
+    except Exception as e:
+        print(f"[ERROR] {e}")
         sys.exit(1)
 
-    if HOJA_LOG not in wb.sheetnames:
-        ws_log = wb.create_sheet(title=HOJA_LOG)
-        ws_log.append(["fecha_hora", "codigo_cliente", "to", "asunto", "estado", "detalle_error"])
-    else:
-        ws_log = wb[HOJA_LOG]
-
-    ws_envios = wb[HOJA_ENVIOS]
-
-    encabezados = {
-        str(cell.value).strip().lower(): idx
-        for idx, cell in enumerate(ws_envios[1])
-        if cell.value
-    }
+    encabezados = obtener_encabezados(ws_envios)
 
     columnas_requeridas = ["codigo_cliente", "to"]
     for col in columnas_requeridas:
@@ -205,23 +147,21 @@ def main():
 
         # Crear el correo
         try:
-            mail = outlook.CreateItem(OL_MAIL_ITEM)
-            mail.SendUsingAccount = cuenta_outlook
-            mail.To              = to
-            if cc:
-                mail.CC          = cc
-            mail.Subject         = asunto_glob
-            mail.BodyFormat      = OL_FORMAT_HTML
-            mail.HTMLBody        = cuerpo_html_contenido
+            estado = preparar_y_enviar_correo(
+                outlook_app=outlook,
+                to=to,
+                cc=cc,
+                asunto=asunto_glob,
+                cuerpo_html=cuerpo_html_contenido,
+                cuenta_origen_glob=cuenta_origen_glob,
+                cuenta_outlook=cuenta_outlook,
+                modo_silencioso=MODO_SILENCIOSO
+            )
 
-            if MODO_SILENCIOSO:
-                mail.Send()
-                estado = "ENVIADO"
+            if estado == "ENVIADO":
                 print(f"         [✓] Enviado.")
                 enviados += 1
             else:
-                mail.Display(False)
-                estado = "BORRADOR ABIERTO"
                 print(f"         [◎] Borrador abierto.")
                 borradores += 1
 
@@ -234,6 +174,7 @@ def main():
             errores += 1
 
     # — 5. Avisos de no encontrados ——————————————————————————————————————————
+    no_encontrados = set()
     if not enviar_a_todos:
         no_encontrados = set(codigos_lista) - codigos_encontrados
         if no_encontrados:

@@ -28,6 +28,8 @@ Para facilitar el desarrollo con Agentes de IA, el proyecto se encuentra modular
 
 ```text
 /
+├── .env                       # Variables de entorno (no versionado)
+├── .env.example               # Ejemplo de variables de entorno
 ├── agent_context/             
 │   └── contexto_agente.md     # Este archivo (Contexto y reglas para la IA)
 ├── assets/
@@ -35,6 +37,8 @@ Para facilitar el desarrollo con Agentes de IA, el proyecto se encuentra modular
 ├── data/
 │   └── envios.xlsx            # Archivo Excel de configuración de clientes y logs
 ├── src/
+│   ├── utils/                 # Módulos de procesamiento (email_handler, excel_handler, html_handler)
+│   ├── config.py              # Configuraciones centralizadas y carga de .env
 │   └── enviar_reportes.py     # Script principal (Lógica de Python)
 ├── templates/
 │   └── generico.html          # Plantillas HTML base
@@ -47,26 +51,24 @@ Para facilitar el desarrollo con Agentes de IA, el proyecto se encuentra modular
 
 ## Archivos del sistema
 
-### 1. `src/enviar_reportes.py`
-Script principal interactivo (CLI). Lee primero una serie de configuraciones vía consola, y luego itera la planilla Excel filtrando y creando correos en Outlook.
+### 1. `src/config.py` y `.env`
+Centraliza la configuración del proyecto, cargando valores desde un archivo `.env` (basado en `.env.example`) utilizando `python-dotenv`.
+Permite parametrizar configuraciones como `MODO_SILENCIOSO`, rutas de Excel y hojas.
 
-**Configuración interna (tope del script):**
-- `MODO_SILENCIOSO = False`: Abre cada correo como borrador en Outlook para revisión manual antes de enviar.
-- `MODO_SILENCIOSO = True`: Envía automáticamente sin intervención del usuario.
-- `FILA_DATOS = 2`: El script asume que la cabecera está en la Fila 1 del Excel, y los datos inician en la Fila 2.
+### 2. `src/enviar_reportes.py` y `src/utils/`
+Script principal interactivo (CLI). Delega la responsabilidad en módulos específicos dentro de `src/utils/`:
+- `email_handler.py`: Interacción con Outlook via COM.
+- `excel_handler.py`: Lectura de destinatarios y escritura de logs en Excel.
+- `html_handler.py`: Lectura y procesamiento de plantillas HTML.
 
 **Lógica principal:**
-1. Solicita mediante inputs de consola al usuario:
-   - Asunto del correo.
-   - Ruta relativa al template HTML.
-   - Cuenta origen de Outlook.
-   - Lista de "Códigos de Clientes" separados por coma, o la palabra "TODOS".
+1. Solicita mediante inputs de consola al usuario (Asunto, ruta al template HTML, Cuenta origen, Lista de códigos).
 2. Imprime un resumen de los inputs para confirmar (Y/N).
-3. Conecta con Outlook via `win32com`.
-4. Abre `data/envios.xlsx` con openpyxl.
-5. Filtra dinámicamente las filas: por cada fila verifica si el `codigo_cliente` coincide con los ingresados en el paso 1. Ignora la fila si el código no coincide.
-6. Si coincide, genera el `olMailItem` y envía/crea borrador copiando las direcciones de las columnas `to` y `cc`.
-7. Registra el éxito, fracaso o aviso de las iteraciones sobre la hoja `log_envios`. Si un código escrito en consola no se encontró en la hoja, se registra como "NO ENCONTRADO".
+3. Conecta con Outlook via `email_handler`.
+4. Abre `data/envios.xlsx` con `excel_handler`.
+5. Filtra dinámicamente las filas: por cada fila verifica si el `codigo_cliente` coincide con los ingresados.
+6. Si coincide, genera el correo y envía/crea borrador copiando las direcciones `to` y `cc`.
+7. Registra el éxito, fracaso o aviso de las iteraciones sobre la hoja `log_envios`.
 
 ---
 
@@ -92,13 +94,16 @@ Generada/actualizada automáticamente por el script. Registra el historial de lo
 ### 3. Archivos en `templates/`
 Los cuerpos de los correos no se manejan desde el Excel, sino que se enlazan mediante su ruta a archivos estáticos HTML. El script lee el contenido de un HTML de forma temporal y lo asigna a `.HTMLBody` (`BodyFormat = 2`).
 
+**Codificación HTML:** El módulo `html_handler.py` es responsable de procesar la plantilla. Se ha estandarizado la codificación a `UTF-8` para la plantilla base y su renderizado, garantizando la correcta lectura de caracteres especiales. Además, cuenta con mecanismos de fallback (`iso-8859-1` u otras codificaciones si es necesario, de cara a plantillas exportadas de otros editores).
+
 ---
 
 ## Cómo ejecutar
 
 1. Tener Outlook abierto y con sesión iniciada.
-2. Asegurar que las dependencias están instaladas: `pip install -r requirements.txt`.
-3. Desde terminal, en la carpeta raíz del proyecto:
+2. Asegurar que las dependencias están instaladas: `pip install -r requirements.txt`. (Incluye librerías como `pywin32`, `openpyxl` y `python-dotenv`).
+3. (Opcional) Configurar el archivo `.env` tomando como base `.env.example`.
+4. Desde terminal, en la carpeta raíz del proyecto:
    ```bash
    python src/enviar_reportes.py
    ```
